@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Story Collage</title>
-<meta name="claude:search" content="A collage maker for Instagram stories in 9:16. You pick a ready-made grid for 2, 3 or 4 photos or videos, fill it from your device, trim each video to a section on a filmstrip, crop, choose the sound, then export one MP4 or JPG. German interface, tomato-red stage with a control panel. Also known as a video grid, split-screen or photo collage app.">
+<meta name="claude:search" content="A collage maker for Instagram stories in 9:16. You pick a ready-made grid for 2, 3 or 4 photos or videos, fill it from your device, trim each video to a section on a filmstrip, crop, choose the sound, then export one MP4 or JPG. iPhone HEVC videos are converted on the device when the browser cannot play them. German interface, tomato-red stage with a control panel. Also known as a video grid, split-screen or photo collage app.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rethink+Sans:wght@400;600;800&display=swap">
 <style>
@@ -93,6 +93,7 @@ dialog::backdrop{background:#1d0a05cc}
 #lens{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}#lens button{padding:0 4px}
 #lens button[aria-pressed=true],#tnext{background:var(--btn);color:var(--btnink)}
 #trim .bot{display:grid;grid-template-columns:1fr 1fr;gap:8px}#trim .bot button{min-height:52px}
+#conv progress::-webkit-progress-value{background:var(--stage)}#conv progress::-moz-progress-bar{background:var(--stage)}
 progress{appearance:none;width:100%;height:10px;border:0;border-radius:5px;overflow:hidden;background:#0003}
 progress::-webkit-progress-bar{background:#0003}progress::-webkit-progress-value{background:var(--on)}progress::-moz-progress-bar{background:var(--on)}
 #busy{display:grid;gap:8px;font-weight:600}
@@ -172,6 +173,11 @@ progress::-webkit-progress-bar{background:#0003}progress::-webkit-progress-value
   <div id="out"></div><p class="hint" id="info"></p>
   <button id="share" hidden>Teilen (Instagram, Fotos …)</button><button id="save">Speichern</button><button class="alt" id="back">Weiter bearbeiten</button>
 </div></dialog>
+<dialog id="conv" aria-labelledby="cvt"><div style="display:grid;gap:12px">
+  <h2 id="cvt" style="margin:0">Video wird umgewandelt</h2>
+  <p class="hint" id="cvi"></p><progress id="cvb" max="1" value="0" style="color:var(--stage)"></progress><p id="cvp" role="status"></p>
+  <button id="cvx">Dieses Video überspringen</button>
+</div></dialog>
 <dialog id="trim" aria-labelledby="tt"><div>
   <div class="top"><h2 id="tt"></h2><button class="ic" id="tear" aria-pressed="false" aria-label="Ton anhören" title="Ton anhören"><svg class="i" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6M19.500 6a8 8 0 0 1 0 12"/></svg></button><button class="ic" id="tpp"></button></div>
   <div id="tv"></div>
@@ -227,7 +233,7 @@ function localTime(a,t){const l=clipLen(a);return a.s.start+(S.end==='loop'?t%l:
 /* ---------- Dateien laden ---------- */
 function say(t){$('msg').textContent=t;$('msg').hidden=false;clearTimeout(say.t);say.t=setTimeout(()=>$('msg').hidden=true,7000)}
 function load(file){return new Promise((ok,no)=>{
-  const video=file.type.startsWith('video')||/\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name),url=URL.createObjectURL(file);
+  const video=isVideo(file),url=URL.createObjectURL(file);
   const fail=()=>{clearTimeout(t);URL.revokeObjectURL(url);no(new Error('„'+file.name+'“ kann dieser Browser nicht lesen.'))};
   const t=setTimeout(fail,20000);
   if(!video){const im=new Image();im.onload=()=>{clearTimeout(t);
@@ -236,13 +242,44 @@ function load(file){return new Promise((ok,no)=>{
     im.onerror=fail;im.alt='';im.draggable=false;im.src=url;return}
   const v=document.createElement('video');v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');v.preload='auto';
   v.onerror=fail;
-  const ready=()=>{if(!v.videoWidth||!isFinite(v.duration))return fail();clearTimeout(t);v.onerror=null;ok({el:v,url,file,w:v.videoWidth,h:v.videoHeight,dur:v.duration,video:true})};
+  let tries=0;const ready=()=>{
+    // Manche Browser kennen die Bildgröße erst kurz nach den Metadaten
+    if(!v.videoWidth&&tries++<15)return setTimeout(ready,100);
+    if(!v.videoWidth||!isFinite(v.duration))return fail();clearTimeout(t);v.onerror=null;ok({el:v,url,file,w:v.videoWidth,h:v.videoHeight,dur:v.duration,video:true})};
   v.onloadedmetadata=()=>{if(v.duration===Infinity){v.ondurationchange=()=>{if(isFinite(v.duration)){v.ondurationchange=null;v.currentTime=0;ready()}};v.currentTime=1e7}else ready()};
   v.src=url;v.load()})}
+// HEVC (H.265) vom iPhone können viele Browser nicht abspielen: auf dem Gerät in H.264 umwandeln
+const isVideo=f=>f.type.startsWith('video')||/\.(mp4|mov|m4v|webm|mkv)$/i.test(f.name);
+const script=(src,has)=>self[has]?Promise.resolve():new Promise((r,n)=>{const s=document.createElement('script');s.src=src;s.onload=r;s.onerror=()=>n(new Error(src));document.head.append(s)});
+async function convert(file){const no=t=>new Error('„'+file.name+'“: '+t),dlg=$('conv');
+  if(!MB||!self.VideoEncoder)throw no('Dieser Browser kann das Format nicht lesen. Nutze ein aktuelles Chrome oder Safari.');
+  let run=null,skip=false,input=null;const from=performance.now();
+  $('cvi').textContent='Dein Browser kann „'+file.name+'“ nicht direkt abspielen, meist ist es das iPhone-Format HEVC. Die App wandelt es auf deinem Gerät um. Lass die Seite so lange offen.';
+  $('cvb').value=0;$('cvp').textContent='Wird vorbereitet …';dlg.oncancel=e=>e.preventDefault();
+  $('cvx').onclick=()=>{skip=true;$('cvp').textContent='Wird abgebrochen …';run?.cancel()};dlg.showModal();
+  const open=()=>input=new MB.Input({source:new MB.BlobSource(file),formats:MB.ALL_FORMATS});
+  try{let tr;try{tr=await open().getPrimaryVideoTrack()}catch{throw no('Diese Datei ist kein lesbares Video.')}
+    if(!tr)throw no('In dieser Datei ist kein Videobild.');
+    if(!(await tr.canDecode())){if((await tr.getCodec?.()??tr.codec)!=='hevc')throw no('Dieses Videoformat wird nicht unterstützt.');
+      await script('hevc.js','HevcFallback');HevcFallback.register();input.dispose();tr=await open().getPrimaryVideoTrack()}
+    const w=await(tr.getDisplayWidth?.()??tr.displayWidth),h=await(tr.getDisplayHeight?.()??tr.displayHeight),k=Math.min(1,1080/Math.min(w,h)),even=x=>Math.round(x*k/2)*2;
+    const output=new MB.Output({format:new MB.Mp4OutputFormat({fastStart:'in-memory'}),target:new MB.BufferTarget()});
+    await aacReady();
+    run=await MB.Conversion.init({input,output,tracks:'primary',showWarnings:false,video:{codec:'avc',width:even(w),height:even(h),fit:'fill',frameRate:FPS,bitrate:9e6,keyFrameInterval:1,forceTranscode:true,allowTransformationMetadata:false},audio:{codec:'aac'}});
+    if(!run.isValid||!run.utilizedTracks.includes(tr))throw no('Dieses Video lässt sich hier nicht umwandeln.');
+    run.onProgress=p=>{$('cvb').value=p;const s=(performance.now()-from)/1000;$('cvp').textContent=Math.round(p*100)+' %'+(p>.05&&s>2?', noch etwa '+Math.max(1,Math.ceil(s/p-s))+' s':'')};
+    if(skip)throw 0;
+    await run.execute();
+    return new File([output.target.buffer],file.name.replace(/\.\w+$/,'')+'.mp4',{type:'video/mp4'})
+  }catch(e){if(skip)throw no('Übersprungen.');if(e instanceof Error&&e.message.startsWith('„'))throw e;console.error(e);throw no('Das Umwandeln hat nicht geklappt.')}
+  finally{input?.dispose();dlg.close()}}
+async function open1(f){try{return await load(f)}catch(e){
+  if(isVideo(f))return load(await convert(f));
+  if(/hei[cf]/i.test(f.type+f.name))throw new Error('„'+f.name+'“ ist ein HEIC-Foto, das dieser Browser nicht lesen kann. Am iPhone klappt es, oder wandle es vorher in JPG um.');throw e}}
 async function addFiles(files,at=-1){files=[...files];if(!files.length)return;
   if(files.length>4)say('Es passen höchstens 4 in eine Collage. Ich nehme die ersten 4.');
   files=files.slice(0,4);$('pick').disabled=true;$('pick').textContent='Wird geladen …';
-  const got=[];for(const f of files)try{got.push(await load(f))}catch(e){say(e.message)}
+  const got=[];for(const f of files)try{got.push(await open1(f))}catch(e){say(e.message)}
   if(!got.length||busy||trim){$('pick').disabled=false;render();return}
   const items=got.map(m=>({m,start:0,stop:Math.min(m.dur,MAX)})),clips=items.filter(x=>x.m.video);
   if(clips.length)await trimmer(clips,true);
@@ -261,7 +298,7 @@ $('pick').onclick=()=>$('many').click();
 $('many').onchange=e=>{const f=[...e.target.files];e.target.value='';addFiles(f)};
 $('one').onchange=e=>{const f=[...e.target.files];e.target.value='';addFiles(f.slice(0,1),target)};
 addEventListener('dragover',e=>e.preventDefault());
-addEventListener('drop',e=>{e.preventDefault();if(busy||trim||$('pick').disabled)return;const c=e.target.closest?.('.cell');addFiles(e.dataTransfer.files,e.dataTransfer.files.length===1&&c?+c.dataset.i:-1)});
+addEventListener('drop',e=>{e.preventDefault();if(busy||trim||$('conv').open||$('pick').disabled)return;const c=e.target.closest?.('.cell');addFiles(e.dataTransfer.files,e.dataTransfer.files.length===1&&c?+c.dataset.i:-1)});
 
 /* ---------- Vorschau ---------- */
 const story=$('story');
