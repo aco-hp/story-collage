@@ -159,6 +159,11 @@ progress::-webkit-progress-bar{background:#0003}progress::-webkit-progress-value
     <div class="ctl" style="margin-top:8px"><label for="end">Kürzere Videos</label><select id="end"><option value="loop">wiederholen</option><option value="freeze">am Ende anhalten</option></select></div>
   </div>
   <div>
+    <h2>Qualität</h2>
+    <select id="q" aria-label="Qualität"><option value="max">Maximal (bis 4K, 60 Bilder/s)</option><option value="std">Kompakt (Full HD, schneller fertig)</option></select>
+    <p class="hint" style="margin-top:8px">Maximal richtet sich nach deinen Originalen. Das Erstellen dauert länger, die Datei wird größer.</p>
+  </div>
+  <div>
     <h2>Rahmen</h2>
     <div class="seg two" id="frame" role="group" aria-label="Rahmen"><button data-f="1">Sichtbar</button><button data-f="0">Nicht sichtbar</button></div>
     <div id="frameopts">
@@ -3926,7 +3931,7 @@ class Dec extends HEVCDecoder{
   _readFrameFromPtr(f){const m=this._m,a=this._layout.offset,g=k=>m.getValue(f+a[k],"i32"),p=k=>m.getValue(f+a[k],"*");
     const w=g("width"),h=g("height"),cw=g("chroma_width"),ch=g("chroma_height"),bps=g("bytes_per_sample"),sh=g("bit_depth")-8;
     if(cw*2!==w||ch*2!==h)throw new Error("Farbformat nicht unterstützt");
-    const half=Math.max(w,h)>1920,W=half?w>>2<<1:w,H=half?h>>2<<1:h,out=new Uint8Array(W*H*3/2),heap=bps===1?m.HEAPU8:m.HEAPU16;let o=0;
+    const half=!api.full&&Math.max(w,h)>1920,W=half?w>>2<<1:w,H=half?h>>2<<1:h,out=new Uint8Array(W*H*3/2),heap=bps===1?m.HEAPU8:m.HEAPU16;let o=0;
     const plane=(ptr,st,pw,ph)=>{const base=bps===1?ptr:ptr>>1;
       if(half){const s=sh+2,r=1<<s-1;for(let y=0;y<ph;y++){let i=base+2*y*st,j=i+st;for(let x=0;x<pw;x++,i+=2,j+=2){const v=heap[i]+heap[i+1]+heap[j]+heap[j+1]+r>>s;out[o++]=v>255?255:v}}}
       else if(bps===1&&!sh)for(let y=0;y<ph;y++,o+=pw)out.set(heap.subarray(base+y*st,base+y*st+pw),o);
@@ -3957,12 +3962,13 @@ class HevcDecoder extends Mediabunny.CustomVideoDecoder{
 }
 function join(us){const o=new Uint8Array(us.reduce((n,u)=>n+u.length+4,0));let i=0;for(const u of us){o[i+3]=1;o.set(u,i+4);i+=u.length+4}return o}
 let done=false;
-return{register(){if(!done){done=true;Mediabunny.registerDecoder(HevcDecoder)}}}
+const api={full:false,register(){if(!done){done=true;Mediabunny.registerDecoder(HevcDecoder)}}};
+return api
 })();
 </script>
 <script>
 {
-const $=i=>document.getElementById(i),W=1080,H=1920,FPS=30,MAX=60,T=1/3,Q=2/3;
+const $=i=>document.getElementById(i),W=1080,H=1920,MAX=60,T=1/3,Q=2/3;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),sec=s=>s.toFixed(1).replace('.',',')+' s';
 // Raster: jede Zelle als [x, y, Breite, Höhe] in Anteilen der Fläche
 const LAY={
@@ -3970,8 +3976,8 @@ const LAY={
 3:[[[0,0,1,T],[0,T,1,T],[0,Q,1,T]],[[0,0,1,.5],[0,.5,.5,.5],[.5,.5,.5,.5]],[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,1,.5]],[[0,0,.5,1],[.5,0,.5,.5],[.5,.5,.5,.5]],[[0,0,.5,.5],[0,.5,.5,.5],[.5,0,.5,1]],[[0,0,T,1],[T,0,T,1],[Q,0,T,1]]],
 4:[[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]],[[0,0,1,.25],[0,.25,1,.25],[0,.5,1,.25],[0,.75,1,.25]],[[0,0,1,Q],[0,Q,T,T],[T,Q,T,T],[Q,Q,T,T]],[[0,0,1,T],[0,T,.5,T],[.5,T,.5,T],[0,Q,1,T]],[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,Q,.5,T]],[[0,0,.5,.6],[.5,0,.5,.4],[0,.6,.5,.4],[.5,.4,.5,.6]]]};
 const COLORS=[['Weiß','#ffffff'],['Schwarz','#000000'],['Creme','#f6e7d3'],['Rosa','#f7b9c4'],['Tomate','#ff5b3a'],['Salbei','#a9b99a']];
-let S={n:4,lay:{2:0,3:1,4:0},slots:[null,null,null,null],frame:true,gap:16,outer:0,radius:0,bg:'#ffffff',dur:'auto',end:'loop'};
-const KEEP=['n','lay','frame','gap','outer','radius','bg','dur','end'];
+let S={n:4,lay:{2:0,3:1,4:0},slots:[null,null,null,null],frame:true,gap:16,outer:0,radius:0,bg:'#ffffff',dur:'auto',end:'loop',q:'max'};
+const KEEP=['n','lay','frame','gap','outer','radius','bg','dur','end','q'];
 const settings=()=>Object.fromEntries(KEEP.map(k=>[k,S[k]]));
 const restore=d=>{if(d&&LAY[d.n])for(const k of KEEP)if(d[k]!=null)S[k]=d[k]};
 try{restore(JSON.parse(localStorage.getItem('collage')))}catch{}
@@ -4021,6 +4027,15 @@ function load(file){return new Promise((ok,no)=>{
 // HEVC (H.265) vom iPhone können viele Browser nicht abspielen: auf dem Gerät in H.264 umwandeln
 const isVideo=f=>f.type.startsWith('video')||/\.(mp4|mov|m4v|webm|mkv)$/i.test(f.name);
 const script=(src,has)=>self[has]?Promise.resolve():new Promise((r,n)=>{const s=document.createElement('script');s.src=src;s.onload=r;s.onerror=()=>n(new Error(src));document.head.append(s)});
+// Bitrate nach Bildfläche und Bildrate: 1080p30 = 25, 4K30 = 75 Mbit/s
+const rate=(w,h,f)=>Math.round(25e6*(w*h/(W*H))**.8*(f>40?1.5:1));
+// Sammelt die Datei stückweise als Blob, damit lange 4K-Videos nicht komplett im Arbeitsspeicher liegen
+function blobTarget(){const parts=[];let end=0;
+  const target=new MB.StreamTarget(new WritableStream({write({data,position}){
+    if(position===end){parts.push(parts.length?new Blob([data]):data.slice());end+=data.length;return}
+    // nachträgliche Korrektur im Dateikopf
+    if(position+data.length>parts[0].length)throw new Error('Unerwartete Schreibposition');parts[0].set(data,position)}}),{chunked:true,chunkSize:2**23});
+  return{target,blob:()=>new Blob(parts,{type:'video/mp4'})}}
 async function convert(file){const no=t=>new Error('„'+file.name+'“: '+t),dlg=$('conv');
   if(!MB||!self.VideoEncoder)throw no('Dieser Browser kann das Format nicht lesen. Nutze ein aktuelles Chrome oder Safari.');
   let run=null,skip=false,input=null;const from=performance.now();
@@ -4031,16 +4046,16 @@ async function convert(file){const no=t=>new Error('„'+file.name+'“: '+t),dl
   try{let tr;try{tr=await open().getPrimaryVideoTrack()}catch{throw no('Diese Datei ist kein lesbares Video.')}
     if(!tr)throw no('In dieser Datei ist kein Videobild.');
     if(!(await tr.canDecode())){if((await tr.getCodec?.()??tr.codec)!=='hevc')throw no('Dieses Videoformat wird nicht unterstützt.');
-      await script('hevc.js','HevcFallback');HevcFallback.register();input.dispose();tr=await open().getPrimaryVideoTrack()}
-    const w=await(tr.getDisplayWidth?.()??tr.displayWidth),h=await(tr.getDisplayHeight?.()??tr.displayHeight),k=Math.min(1,1080/Math.min(w,h)),even=x=>Math.round(x*k/2)*2;
-    const output=new MB.Output({format:new MB.Mp4OutputFormat({fastStart:'in-memory'}),target:new MB.BufferTarget()});
+      await script('hevc.js','HevcFallback');HevcFallback.register();HevcFallback.full=S.q==='max';input.dispose();tr=await open().getPrimaryVideoTrack()}
+    const w=await(tr.getDisplayWidth?.()??tr.displayWidth),h=await(tr.getDisplayHeight?.()??tr.displayHeight),full=S.q==='max'&&await MB.canEncodeVideo('avc',{width:w,height:h,bitrate:rate(w,h,60)}),k=Math.min(1,(full?2160:1080)/Math.min(w,h)),even=x=>Math.round(x*k/2)*2;
+    const sink=blobTarget(),output=new MB.Output({format:new MB.Mp4OutputFormat({fastStart:false}),target:sink.target});
     await aacReady();
-    run=await MB.Conversion.init({input,output,tracks:'primary',showWarnings:false,video:{codec:'avc',width:even(w),height:even(h),fit:'fill',frameRate:FPS,bitrate:9e6,keyFrameInterval:1,forceTranscode:true,allowTransformationMetadata:false},audio:{codec:'aac'}});
+    run=await MB.Conversion.init({input,output,tracks:'primary',showWarnings:false,video:{codec:'avc',width:even(w),height:even(h),fit:'fill',...(full?{}:{frameRate:30}),bitrate:rate(even(w),even(h),full?60:30),keyFrameInterval:1,forceTranscode:true,allowTransformationMetadata:false},audio:{codec:'aac'}});
     if(!run.isValid||!run.utilizedTracks.includes(tr))throw no('Dieses Video lässt sich hier nicht umwandeln.');
     run.onProgress=p=>{$('cvb').value=p;const s=(performance.now()-from)/1000;$('cvp').textContent=Math.round(p*100)+' %'+(p>.05&&s>2?', noch etwa '+Math.max(1,Math.ceil(s/p-s))+' s':'')};
     if(skip)throw 0;
     await run.execute();
-    return new File([output.target.buffer],file.name.replace(/\.\w+$/,'')+'.mp4',{type:'video/mp4'})
+    return new File([sink.blob()],file.name.replace(/\.\w+$/,'')+'.mp4',{type:'video/mp4'})
   }catch(e){if(skip)throw no('Übersprungen.');if(e instanceof Error&&e.message.startsWith('„'))throw e;console.error(e);throw no('Das Umwandeln hat nicht geklappt.')}
   finally{input?.dispose();dlg.close()}}
 async function open1(f){try{return await load(f)}catch(e){
@@ -4108,7 +4123,7 @@ function render(){
   if(D){const long=clamp(Math.max(...vids().map(clipLen)),.5,MAX);
     $('dur').innerHTML=`<option value="auto">Längster Abschnitt (${sec(long)})</option>`+[5,10,15,30,60].map(s=>`<option value="${s}">${s} Sekunden</option>`).join('');
     $('dur').value=S.dur;$('end').value=S.end;$('seek').max=D}
-  $('undo').disabled=!hist.length;
+  $('q').value=S.q;$('undo').disabled=!hist.length;
   const miss=S.n-act.length;$('go').disabled=busy||!!miss;
   $('go').textContent=miss?(miss===1?'Noch 1 Feld füllen':`Noch ${miss} Felder füllen`):D?'Video erstellen':'Bild erstellen';
   if(!$('pick').disabled)$('pick').textContent=S.slots.every(Boolean)?'Andere auswählen':act.length?'Weitere auswählen':'Fotos und Videos auswählen';
@@ -4122,7 +4137,7 @@ $('lays').onclick=e=>{const b=e.target.closest('button');if(b)edit(()=>S.lay={..
 $('frame').onclick=e=>{const f=e.target.dataset.f;if(f&&(f==='1')!==S.frame)edit(()=>S.frame=f==='1')};
 $('colors').onclick=e=>{const c=e.target.dataset.c;if(c)edit(()=>S.bg=c)};
 for(const k of ['gap','outer','radius'])$(k).oninput=e=>edit(()=>S[k]=+e.target.value,k);
-$('dur').onchange=e=>edit(()=>S.dur=e.target.value);$('end').onchange=e=>edit(()=>S.end=e.target.value);
+$('dur').onchange=e=>edit(()=>S.dur=e.target.value);$('end').onchange=e=>edit(()=>S.end=e.target.value);$('q').onchange=e=>edit(()=>S.q=e.target.value);
 $('zoom').oninput=e=>edit(()=>S.slots[sel].zoom=+e.target.value,'zoom'+sel);
 $('cut').onclick=async()=>{const i=sel,s=S.slots[i],x={m:media.get(s.id),start:s.start,stop:s.stop};
   const ok=await trimmer([x],false);clock=0;setPlay(true);
@@ -4284,17 +4299,26 @@ async function aacReady(){const o={numberOfChannels:2,sampleRate:48000,bitrate:1
   aacLoad??=new Promise((r,n)=>{if(self.MediabunnyAacEncoder){self.MediabunnyAacEncoder.registerAacEncoder();return r()}const s=document.createElement('script');s.src='aac.js';s.onload=()=>{self.MediabunnyAacEncoder.registerAacEncoder();r()};s.onerror=n;document.head.append(s)});
   try{await aacLoad;return await MB.canEncodeAudio('aac',o)}catch{aacLoad=null;return false}}
 const stepText=(t,p)=>{$('busyt').textContent=t;$('bar').value=p};
-async function makeVideo(cv,c,act,withAudio){const D=total(),N=Math.max(1,Math.round(D*FPS));
+// Wie stark muss die Ausgabe größer als 1080p sein, damit kein Original unnötig verkleinert wird?
+function wanted(act){if(S.q!=='max')return 1;
+  const need=Math.max(...act.map(a=>a.m.w/mediaRect(a.s,a.m,cellRect(a.i)).w));return need<=1.05?1:need<=1.4?4/3:2}
+async function sourceFps(act){if(S.q!=='max')return 30;let top=0;
+  for(const a of act)if(a.m.video){const input=new MB.Input({source:new MB.BlobSource(a.m.file),formats:MB.ALL_FORMATS});
+    try{const tr=await input.getPrimaryVideoTrack();top=Math.max(top,(await tr.computePacketStats(120)).averagePacketRate)}catch{top=Math.max(top,30)}finally{input.dispose()}}
+  return top>40?60:top>26?30:top>24.5?25:24}
+async function makeVideo(cv,c,act,withAudio,scale){const D=total();
   if(!MB||!self.VideoEncoder)throw new Error('Dieser Browser kann keine Videos erstellen. Öffne die Seite in einem aktuellen Safari oder Chrome.');
-  let ok=false;
-  for(const [w,h,b] of [[1080,1920,1e7],[720,1280,6e6]])if(await MB.canEncodeVideo('avc',{width:w,height:h,bitrate:b})){cv.width=w;cv.height=h;c.setTransform(w/W,0,0,w/W,0,0);ok=b;break}
+  const fps=await sourceFps(act),sizes=[2,4/3,1,2/3].filter(k=>k<=scale+.01);let ok=0,FPS=fps;
+  pick:for(const k of sizes)for(const f of fps>30?[fps,30]:[fps]){const w=Math.round(W*k),h=Math.round(H*k),b=Math.min(rate(w,h,f),4e9/D);
+    if(await MB.canEncodeVideo('avc',{width:w,height:h,bitrate:b})){cv.width=w;cv.height=h;c.setTransform(k,0,0,k,0,0);c.imageSmoothingQuality='high';ok=b;FPS=f;break pick}}
   if(!ok)throw new Error('Dieser Browser kann kein MP4 (H.264) schreiben. Öffne die Seite in einem aktuellen Safari oder Chrome.');
+  const N=Math.max(1,Math.round(D*FPS));
   const srcs=act.map(()=>null);let output=null;
   try{
     stepText('Ton wird vorbereitet …',0);
     let mix=withAudio?await mixAudio(act,D):{};let lost=mix.lost;
     if(mix.out&&!(await aacReady())){mix={};lost=true}
-    output=new MB.Output({format:new MB.Mp4OutputFormat({fastStart:'in-memory'}),target:new MB.BufferTarget()});
+    const sink=blobTarget();output=new MB.Output({format:new MB.Mp4OutputFormat({fastStart:false}),target:sink.target});
     const vs=new MB.CanvasSource(cv,{codec:'avc',bitrate:ok,keyFrameInterval:2});output.addVideoTrack(vs,{frameRate:FPS});
     let as=null;if(mix.out){as=new MB.AudioBufferSource({codec:'aac',bitrate:160000});output.addAudioTrack(as)}
     await output.start();
@@ -4306,7 +4330,7 @@ async function makeVideo(cv,c,act,withAudio){const D=total(),N=Math.max(1,Math.r
       await Promise.all(srcs.map(s=>s?.next()));paint(c,act,srcs);await vs.add(i/FPS,1/FPS);
       if(i%4===0){stepText('Video wird erstellt: '+Math.round(i/N*100)+' %',i/N);await new Promise(r=>setTimeout(r))}}
     vs.close();stepText('Datei wird fertiggestellt …',1);await output.finalize();
-    return{blob:new Blob([output.target.buffer],{type:'video/mp4'}),ext:'mp4',lost,D,size:cv.width+' × '+cv.height}
+    return{blob:sink.blob(),ext:'mp4',lost,D,size:cv.width+' × '+cv.height+', '+FPS+' Bilder/s'}
   }catch(e){try{await output?.cancel()}catch{}throw e}
   finally{for(const s of srcs)if(s)await s.close()}}
 let result=null,outUrl='';
@@ -4318,13 +4342,14 @@ $('go').onclick=async()=>{if(busy)return;const act=active(),D=total(),cv=$('view
   for(const a of act)if(a.m.video){a.m.el.pause();a.m.el.removeAttribute('src');a.m.el.load()}
   try{cv.width=W;cv.height=H;c.imageSmoothingQuality='high';
     if(D){cv.hidden=false;
-      try{result=await makeVideo(cv,c,act,true)}
-      catch(e){if(!e.audio)throw e;result=await makeVideo(cv,c,act,false);result.lost=true}}
-    else{paint(c,act,[]);cv.hidden=false;const blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',.94));if(!blob)throw new Error('Das Bild konnte nicht erstellt werden.');result={blob,ext:'jpg',size:'1080 × 1920'}}
+      const make=async k=>{try{return await makeVideo(cv,c,act,true,k)}catch(e){if(!e.audio)throw e;return{...await makeVideo(cv,c,act,false,k),lost:true}}};
+      const k=wanted(act);
+      try{result=await make(k)}catch(e){if(e instanceof Stop||k===1)throw e;console.warn(e);result={...await make(1),down:true}}}
+    else{const k=wanted(act);cv.width=W*k;cv.height=H*k;c.setTransform(k,0,0,k,0,0);c.imageSmoothingQuality='high';paint(c,act,[]);cv.hidden=false;const blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',.98));if(!blob)throw new Error('Das Bild konnte nicht erstellt werden.');result={blob,ext:'jpg',size:cv.width+' × '+cv.height}}
     URL.revokeObjectURL(outUrl);outUrl=URL.createObjectURL(result.blob);
     const el=document.createElement(D?'video':'img');el.src=outUrl;if(D){el.controls=true;el.playsInline=true;el.loop=true}else el.alt='Fertige Collage';
     $('out').replaceChildren(el);
-    $('info').textContent=[result.size,D&&sec(D),(result.blob.size/1e6).toFixed(1).replace('.',',')+' MB'].filter(Boolean).join(', ')+'.'+(result.lost?' Achtung: Der Ton konnte nicht vollständig übernommen werden.':'');
+    $('info').textContent=[result.size,D&&sec(D),(result.blob.size/1e6).toFixed(1).replace('.',',')+' MB'].filter(Boolean).join(', ')+'.'+(result.down?' Mehr als Full HD hat dein Gerät hier nicht geschafft.':'')+(result.lost?' Achtung: Der Ton konnte nicht vollständig übernommen werden.':'');
     $('save').disabled=false;$('save').textContent=alone?'Herunterladen':'Speichern';$('share').hidden=!(alone&&navigator.canShare?.({files:[outFile()]}));$('save').classList.toggle('alt',!$('share').hidden);$('done').showModal();
   }catch(e){if(!(e instanceof Stop)){console.error(e);say(e.message||'Das Erstellen hat nicht geklappt. Versuche es mit einer kürzeren Dauer.')}}
   finally{for(const a of act)if(a.m.video){a.m.el.src=a.m.url;a.m.el.load()}

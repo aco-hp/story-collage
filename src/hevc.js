@@ -307,7 +307,7 @@ class Dec extends HEVCDecoder{
   _readFrameFromPtr(f){const m=this._m,a=this._layout.offset,g=k=>m.getValue(f+a[k],"i32"),p=k=>m.getValue(f+a[k],"*");
     const w=g("width"),h=g("height"),cw=g("chroma_width"),ch=g("chroma_height"),bps=g("bytes_per_sample"),sh=g("bit_depth")-8;
     if(cw*2!==w||ch*2!==h)throw new Error("Farbformat nicht unterstützt");
-    const half=Math.max(w,h)>1920,W=half?w>>2<<1:w,H=half?h>>2<<1:h,out=new Uint8Array(W*H*3/2),heap=bps===1?m.HEAPU8:m.HEAPU16;let o=0;
+    const half=!api.full&&Math.max(w,h)>1920,W=half?w>>2<<1:w,H=half?h>>2<<1:h,out=new Uint8Array(W*H*3/2),heap=bps===1?m.HEAPU8:m.HEAPU16;let o=0;
     const plane=(ptr,st,pw,ph)=>{const base=bps===1?ptr:ptr>>1;
       if(half){const s=sh+2,r=1<<s-1;for(let y=0;y<ph;y++){let i=base+2*y*st,j=i+st;for(let x=0;x<pw;x++,i+=2,j+=2){const v=heap[i]+heap[i+1]+heap[j]+heap[j+1]+r>>s;out[o++]=v>255?255:v}}}
       else if(bps===1&&!sh)for(let y=0;y<ph;y++,o+=pw)out.set(heap.subarray(base+y*st,base+y*st+pw),o);
@@ -338,5 +338,6 @@ class HevcDecoder extends Mediabunny.CustomVideoDecoder{
 }
 function join(us){const o=new Uint8Array(us.reduce((n,u)=>n+u.length+4,0));let i=0;for(const u of us){o[i+3]=1;o.set(u,i+4);i+=u.length+4}return o}
 let done=false;
-return{register(){if(!done){done=true;Mediabunny.registerDecoder(HevcDecoder)}}}
+const api={full:false,register(){if(!done){done=true;Mediabunny.registerDecoder(HevcDecoder)}}};
+return api
 })();
